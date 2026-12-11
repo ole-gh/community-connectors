@@ -1,0 +1,21 @@
+# dmidecode 3.5
+Handle 0x0040, DMI type 4, 48 bytes
+Processor Information
+        Socket Designation: CPU0
+        Version: Example CPU A
+        Max Speed: 3000 MHz
+        Status: Populated, Enabled
+
+Handle 0x0041, DMI type 4, 48 bytes
+Processor Information
+        Socket Designation: CPU1
+        Version: Example CPU B
+        Max Speed: 4000 MHz
+        Status: Populated, Disabled
+
+Handle 0x0042, DMI type 4, 48 bytes
+Processor Information
+        Socket Designation: CPU2
+        Version: Not Specified
+        Max Speed: Unknown
+        Status: Unpopulated

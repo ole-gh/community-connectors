@@ -1,0 +1,4 @@
+Device ID                 : 32
+Firmware Revision         : 1.00
+IPMI Version              : 2.0
+Device Available          : yes

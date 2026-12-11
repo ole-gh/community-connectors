@@ -1,22 +1,19 @@
-BEGIN {
-	FS=":";
-	OFS=";"
-}
-function PrintAll(Tag)
+# DCMI instantaneous power only; zero is a valid observation.
+# An inactive reading or missing/non-numeric value is not a zero.
 {
-	print Tag,OUT
+    colon = index($0, ":")
+    if (!colon) next
+    field = tolower(substr($0, 1, colon - 1))
+    value = substr($0, colon + 1)
+    sub(/^[[:space:]]+/, "", value)
+    sub(/[[:space:]]+$/, "", value)
+    if (field ~ /instantaneous power reading[[:space:]]*$/ && tolower(value) ~ /^[0-9]+([.][0-9]+)?[[:space:]]+watts$/) {
+        sub(/[[:space:]]+[Ww][Aa][Tt][Tt][Ss]$/, "", value)
+        watts = value
+    } else if (field ~ /power reading state is[[:space:]]*$/) {
+        if (tolower(value) != "activated") inactive = 1
+    }
 }
-{
-	#Instantaneous power reading:                   112 Watts
-	#Minimum during sampling period:                112 Watts
-	#Maximum during sampling period:                140 Watts
-	#Average power reading over sample period: 
-	#
-	OUT=tolower($2)
-	gsub("watts","",OUT)
-	gsub(/ +/,"",OUT)
-	if ( $1 ~ /Instantaneous power reading/ ) { PrintAll("PowerInstant") };
-	if ( $1 ~ /Minimum during sampling period/ ) { PrintAll("PowerMin") };
-	if ( $1 ~ /Maximum during sampling period/ ) { PrintAll("PowerMax") };
-	if ( $1 ~ /Average power reading over sample period/ ) { PrintAll("PowerAvg") };
+END {
+    if (!inactive && watts != "") printf "%s", watts
 }

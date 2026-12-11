@@ -1,0 +1,6 @@
+sda disk 1000000000
+sdaa disk 2000000000
+sda1 part 900000000
+nvme0n1 disk 3000000000
+nvme0n1p1 part 2900000000
+loop0 loop 10000

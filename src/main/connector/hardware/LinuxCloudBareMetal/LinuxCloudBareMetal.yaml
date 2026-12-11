@@ -1,0 +1,223 @@
+---
+extends:
+- ../../semconv/Hardware
+- ../../semconv/System
+
+connector:
+  displayName: Linux Cloud Bare Metal
+  platforms: Linux
+  reliesOn: IPMI and Linux commands
+  information: Monitors bare-metal Linux servers through in-band IPMI, DMI and OS commands when an out-of-band management interface is not available.
+  version: 1.0
+  detection:
+    connectionTypes: [ remote, local ]
+    appliesTo: [ Linux ]
+    # A working in-band IPMI interface does not identify a cloud provider.
+    disableAutoDetection: true
+    criteria:
+    - type: commandLine
+      commandLine: "export LC_ALL=C; %{SUDO:/usr/bin/ipmitool} /usr/bin/ipmitool -I open bmc info"
+      expectedResult: IPMI Version
+      errorMessage: Unable to access the local IPMI BMC with ipmitool.
+    tags: [ hardware, linux ]
+
+sudoCommands:
+- /usr/bin/ipmitool
+- /usr/sbin/dmidecode
+
+beforeAll:
+  sensors:
+    # type;id;name;entity;temperature;rpm;ratio;tempWarning;tempCritical;rpmWarning;rpmCritical;ratioWarning;ratioCritical;status;statusInformation
+    type: commandLine
+    commandLine: "export LC_ALL=C; %{SUDO:/usr/bin/ipmitool} /usr/bin/ipmitool -I open -v sdr elist full"
+    timeout: 60
+    continueOnFailure: true
+    computes:
+    - type: awk
+      script: ${file::sensors.awk}
+      output: table
+
+monitors:
+  enclosure:
+    discovery:
+      sources:
+        inventory:
+          # Attribute;Value
+          type: commandLine
+          commandLine: "export LC_ALL=C; %{SUDO:/usr/bin/ipmitool} /usr/bin/ipmitool -I open fru"
+          timeout: 60
+          continueOnFailure: true
+          computes:
+          - type: awk
+            script: ${file::allfru.awk}
+            output: table
+          keyColumns: [ 1 ]
+      mapping:
+        attributes:
+          id: LCBM
+          vendor: '= ("vendor" in inventory) ? inventory["vendor"] : ""'
+          model: '= ("model" in inventory) ? inventory["model"] : ""'
+          serial_number: '= ("serial" in inventory) ? inventory["serial"] : ""'
+    collect:
+      type: monoInstance
+      sources:
+        power:
+          # Scalar text in watts. DCMI is optional.
+          type: commandLine
+          commandLine: "export LC_ALL=C; %{SUDO:/usr/bin/ipmitool} /usr/bin/ipmitool -I open dcmi power reading"
+          timeout: 30
+          continueOnFailure: true
+          computes:
+          - type: awk
+            script: ${file::power.awk}
+            output: text
+      mapping:
+        metrics:
+          hw.enclosure.power: = power
+          hw.enclosure.energy: '= power != "" ? fakeCounter(power) : ""'
+
+  cpu:
+    keys: [ id ]
+    simple:
+      type: multiInstance
+      sources:
+        processors:
+          # DMI handle;Socket designation;Model;Max speed in Hz
+          type: commandLine
+          commandLine: "export LC_ALL=C; %{SUDO:/usr/sbin/dmidecode} /usr/sbin/dmidecode -t processor"
+          timeout: 30
+          continueOnFailure: true
+          computes:
+          - type: awk
+            script: ${file::cpu.awk}
+            output: table
+      mapping:
+        forEachRowOf: ${source::processors}
+        attributes:
+          id: = $1
+          name: = $2
+          model: = $3
+          hw.parent.type: enclosure
+          hw.parent.id: LCBM
+        conditionalCollection:
+          hw.cpu.speed.limit{limit_type="max"}: = $4
+        metrics:
+          hw.cpu.speed.limit{limit_type="max"}: = $4
+
+  memory:
+    simple:
+      sources:
+        memoryCapacity:
+          # MemTotal is OS-visible memory, not a physical DIMM inventory.
+          type: commandLine
+          commandLine: cat /proc/meminfo
+          continueOnFailure: true
+          computes:
+          - type: awk
+            script: |
+              $1 == "MemTotal:" && $2 ~ /^[0-9]+$/ && $3 == "kB" {
+                printf "%.0f", $2 * 1024
+                exit
+              }
+            output: text
+      mapping:
+        attributes:
+          id: LCBM
+        metrics:
+          system.memory.limit: = memoryCapacity
+
+  physical_disk:
+    keys: [ id ]
+    simple:
+      type: multiInstance
+      sources:
+        disks:
+          # OS-visible whole SCSI and NVMe block devices; sizes are bytes.
+          type: commandLine
+          commandLine: "export LC_ALL=C; lsblk -bdnro NAME,TYPE,SIZE"
+          timeout: 30
+          continueOnFailure: true
+          computes:
+          - type: awk
+            output: table
+            script: |
+              $2 == "disk" && $1 ~ /^(sd[a-z]+|nvme[0-9]+n[0-9]+)$/ {
+                print $1, ($3 ~ /^[0-9]+$/ ? $3 : "")
+              }
+      mapping:
+        forEachRowOf: ${source::disks}
+        attributes:
+          id: = $1
+          system.device: = $1
+        conditionalCollection:
+          system.disk.limit: = $2
+        metrics:
+          system.disk.limit: = $2
+
+  temperature:
+    keys: [ id ]
+    simple:
+      type: multiInstance
+      sources:
+        temperatures:
+          type: copy
+          from: ${source::beforeAll.sensors}
+          computes:
+          - type: keepOnlyMatchingLines
+            column: 1
+            valueList: temperature
+      mapping:
+        forEachRowOf: ${source::temperatures}
+        attributes:
+          id: = $2
+          name: = $3
+          sensor_location: = $4
+          hw.parent.type: enclosure
+          hw.parent.id: LCBM
+        conditionalCollection:
+          hw.temperature: = $5
+          hw.temperature.limit{limit_type="high.degraded"}: = $8
+          hw.temperature.limit{limit_type="high.critical"}: = $9
+        metrics:
+          hw.temperature: = $5
+          hw.temperature.limit{limit_type="high.degraded"}: = $8
+          hw.temperature.limit{limit_type="high.critical"}: = $9
+
+  fan:
+    keys: [ id ]
+    simple:
+      type: multiInstance
+      sources:
+        fans:
+          type: copy
+          from: ${source::beforeAll.sensors}
+          computes:
+          - type: keepOnlyMatchingLines
+            column: 1
+            valueList: fan
+      mapping:
+        forEachRowOf: ${source::fans}
+        attributes:
+          id: = $2
+          name: = $3
+          sensor_location: = $4
+          hw.parent.type: enclosure
+          hw.parent.id: LCBM
+        conditionalCollection:
+          hw.fan.speed: = $6
+          hw.fan.speed_ratio: = $7
+          hw.fan.speed.limit{limit_type="low.degraded"}: = $10
+          hw.fan.speed.limit{limit_type="low.critical"}: = $11
+          hw.fan.speed_ratio.limit{limit_type="low.degraded"}: = $12
+          hw.fan.speed_ratio.limit{limit_type="low.critical"}: = $13
+          hw.status{hw.type="fan"}: = $14
+        metrics:
+          hw.fan.speed: = $6
+          hw.fan.speed_ratio: = $7
+          hw.fan.speed.limit{limit_type="low.degraded"}: = $10
+          hw.fan.speed.limit{limit_type="low.critical"}: = $11
+          hw.fan.speed_ratio.limit{limit_type="low.degraded"}: = $12
+          hw.fan.speed_ratio.limit{limit_type="low.critical"}: = $13
+          hw.status{hw.type="fan"}: = $14
+        legacyTextParameters:
+          StatusInformation: = $15

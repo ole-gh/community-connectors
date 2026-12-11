@@ -1,0 +1,37 @@
+Sensor ID              : Inlet Temperature (0x01)
+ Entity ID             : 7.0 (System Board)
+ Sensor Type (Threshold)  : Temperature (0x01)
+ Sensor Reading        : 24.5 (+/- 0) degrees C
+ Status                : ok
+ Upper non-critical    : 70
+ Upper critical        : 85
+
+Sensor ID              : Outlet Temperature (0x02)
+ Entity ID             : 7.0 (System Board)
+ Sensor Type (Threshold)  : Temperature (0x01)
+ Sensor Reading        : Not Reading
+ Status                : ns
+ Upper critical        : Unspecified
+
+Sensor ID              : FAN1 SYS (0x20)
+ Entity ID             : 29.0 (Fan Device)
+ Sensor Type (Threshold)  : Fan (0x04)
+ Sensor Reading        : 0 (+/- 30) RPM
+ Status                : lcr
+ Lower non-critical    : 1000
+ Lower critical        : 500
+
+Sensor ID              : FAN2 Duty (0x21)
+ Entity ID             : 29.0 (Fan Device)
+ Sensor Type (Threshold)  : Fan (0x04)
+ Sensor Reading        : 50 (+/- 0) percent
+ Status                : ok
+ Lower non-critical    : 20
+ Lower critical        : 10
+
+Sensor ID              : FAN3 SYS (0x22)
+ Entity ID             : 29.0 (Fan Device)
+ Sensor Type (Threshold)  : Fan (0x04)
+ Sensor Reading        : Not Reading
+ Status                : unknown
+ Lower critical        : Unspecified

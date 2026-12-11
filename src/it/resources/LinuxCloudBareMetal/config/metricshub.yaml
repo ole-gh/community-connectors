@@ -1,0 +1,13 @@
+otel:
+  otel.exporter.otlp.metrics.protocol: noop
+patchDirectory: "src/main/connector"
+resources:
+  anyHost:
+    attributes:
+      host.name: anyHost
+      host.type: linux
+    protocols:
+      emulation:
+        ssh:
+          directory: src/it/resources/LinuxCloudBareMetal/emulation/command
+    connectors: [ "+LinuxCloudBareMetal" ]
