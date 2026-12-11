@@ -1,7 +1,7 @@
 # Keep socket, processor model and maximum speed from the same DMI record.
 function trimValue(value) {
-    sub(/^[[:space:]]+/, "", value)
-    sub(/[[:space:]]+$/, "", value)
+    sub(/^[ \t\r\n]+/, "", value)
+    sub(/[ \t\r\n]+$/, "", value)
     return value
 }
 function resetRecord() {
@@ -9,14 +9,14 @@ function resetRecord() {
 }
 function emitRecord() {
     # "Populated, Disabled" is still a physically present processor.
-    if (handle != "" && tolower(population) ~ /^populated([,[:space:]]|$)/) {
+    if (handle != "" && tolower(population) ~ /^populated([, \t\r\n]|$)/) {
         print handle, socketName, processorModel, maxHz
     }
 }
 BEGIN {
     resetRecord()
 }
-/^Handle[[:space:]]/ {
+/^Handle[ \t\r\n]/ {
     emitRecord()
     resetRecord()
     if ($0 ~ /DMI type 4,/) {
@@ -34,7 +34,7 @@ handle != "" {
     if (field == "socket designation") socketName = data
     else if (field == "version") processorModel = data
     else if (field == "status") population = data
-    else if (field == "max speed" && tolower(data) ~ /^[0-9]+([.][0-9]+)?[[:space:]]+mhz$/ && data + 0 > 0) {
+    else if (field == "max speed" && tolower(data) ~ /^[0-9]+([.][0-9]+)?[ \t\r\n]+mhz$/ && data + 0 > 0) {
         maxHz = sprintf("%.0f", data * 1000000)
     }
 }

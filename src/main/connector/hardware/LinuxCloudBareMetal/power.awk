@@ -5,12 +5,12 @@
     if (!colon) next
     field = tolower(substr($0, 1, colon - 1))
     value = substr($0, colon + 1)
-    sub(/^[[:space:]]+/, "", value)
-    sub(/[[:space:]]+$/, "", value)
-    if (field ~ /instantaneous power reading[[:space:]]*$/ && tolower(value) ~ /^[0-9]+([.][0-9]+)?[[:space:]]+watts$/) {
-        sub(/[[:space:]]+[Ww][Aa][Tt][Tt][Ss]$/, "", value)
+    sub(/^[ \t\r\n]+/, "", value)
+    sub(/[ \t\r\n]+$/, "", value)
+    if (field ~ /instantaneous power reading[ \t\r\n]*$/ && tolower(value) ~ /^[0-9]+([.][0-9]+)?[ \t\r\n]+watts$/) {
+        sub(/[ \t\r\n]+[Ww][Aa][Tt][Tt][Ss]$/, "", value)
         watts = value
-    } else if (field ~ /power reading state is[[:space:]]*$/) {
+    } else if (field ~ /power reading state is[ \t\r\n]*$/) {
         if (tolower(value) != "activated") inactive = 1
     }
 }

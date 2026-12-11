@@ -1,5 +1,0 @@
-Instantaneous power reading:                   112 Watts
-Minimum during sampling period:                 95 Watts
-Maximum during sampling period:                140 Watts
-Average power reading over sample period:      110 Watts
-Power reading state is: activated

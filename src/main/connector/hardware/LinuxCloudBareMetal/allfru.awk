@@ -1,8 +1,8 @@
 # Prefer the chassis/product FRU to the built-in FRU (ID 0).
 # Do not identify the enclosure with a DIMM, PSU or motherboard serial number.
 function trimValue(value) {
-    sub(/^[[:space:]]+/, "", value)
-    sub(/[[:space:]]+$/, "", value)
+    sub(/^[ \t\r\n]+/, "", value)
+    sub(/[ \t\r\n]+$/, "", value)
     return value
 }
 function knownValue(value,    lower) {
@@ -18,8 +18,8 @@ function knownValue(value,    lower) {
     if (field == "fru device description") {
         description = tolower(data)
         priority = 0
-        if (description ~ /^chassis([[:space:](]|$)/) priority = 2
-        else if (description ~ /\(id[[:space:]]+0\)$/) priority = 1
+        if (description ~ /^chassis([ \t\r\n(]|$)/) priority = 2
+        else if (description ~ /\(id[ \t\r\n]+0\)$/) priority = 1
     }
     if (priority == 0) next
     data = knownValue(data)

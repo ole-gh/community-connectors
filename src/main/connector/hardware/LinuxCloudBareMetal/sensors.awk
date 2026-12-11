@@ -1,7 +1,7 @@
 # Parse full SDR records by exact field name; keep inventory rows without readings.
 function trimValue(value) {
-    sub(/^[[:space:]]+/, "", value)
-    sub(/[[:space:]]+$/, "", value)
+    sub(/^[ \t\r\n]+/, "", value)
+    sub(/[ \t\r\n]+$/, "", value)
     return value
 }
 function numericValue(value,    numberText, rest) {
@@ -9,14 +9,14 @@ function numericValue(value,    numberText, rest) {
     if (!match(value, /^[-+]?[0-9]+([.][0-9]+)?/)) return ""
     numberText = substr(value, RSTART, RLENGTH)
     rest = substr(value, RLENGTH + 1)
-    if (rest != "" && rest !~ /^[[:space:]%(]/) return ""
+    if (rest != "" && rest !~ /^[ \t\r\n%(]/) return ""
     return numberText
 }
 function readingUnit(value) {
     value = tolower(value)
-    if (value ~ /degrees[[:space:]]+c[[:space:]]*$/) return "cel"
-    if (value ~ /rpm[[:space:]]*$/) return "rpm"
-    if (value ~ /(percent|%)[[:space:]]*$/) return "ratio"
+    if (value ~ /degrees[ \t\r\n]+c[ \t\r\n]*$/) return "cel"
+    if (value ~ /rpm[ \t\r\n]*$/) return "rpm"
+    if (value ~ /(percent|%)[ \t\r\n]*$/) return "ratio"
     return ""
 }
 function normalizedStatus(value) {
@@ -73,7 +73,7 @@ BEGIN {
     if (field == "sensor id") {
         emitRecord()
         resetRecord()
-        if (match(data, /\(0[xX][[:xdigit:]]+\)$/)) {
+        if (match(data, /\(0[xX][0-9a-fA-F]+\)$/)) {
             sensorNumber = tolower(substr(data, RSTART + 1, RLENGTH - 2))
             sensorName = trimValue(substr(data, 1, RSTART - 1))
         }
@@ -82,8 +82,8 @@ BEGIN {
         entityName = data
     } else if (field == "sensor type (threshold)" || field == "sensor type") {
         data = tolower(data)
-        if (data ~ /^temperature([[:space:](]|$)/) sensorType = "temperature"
-        else if (data ~ /^fan([[:space:](]|$)/) sensorType = "fan"
+        if (data ~ /^temperature([ \t\r\n(]|$)/) sensorType = "temperature"
+        else if (data ~ /^fan([ \t\r\n(]|$)/) sensorType = "fan"
     } else if (field == "sensor reading") reading = data
     else if (field == "status") rawStatus = data
     else if (field == "lower non-critical") lowerWarning = data
