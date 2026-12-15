@@ -1,0 +1,148 @@
+---
+extends:
+- ../../../semconv/Hardware
+- ../../../semconv/System
+- ./IpmiExtended-header
+connector:
+  displayName: Linux IPMI Extended (ipmitool + OS capacity)
+  platforms: IPMI
+  reliesOn: In-band IPMI and Linux commands
+  information: Collects in-band IPMI hardware health and Linux-visible memory and disk capacities through SSH or local commands.
+  version: 0.1
+  detection:
+    connectionTypes:
+    - remote
+    - local
+    appliesTo:
+    - Linux
+    # Opt in to avoid duplicate IPMI monitors during evaluation.
+    disableAutoDetection: true
+    criteria:
+    - type: commandline
+      commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open bmc info
+      expectedResult: IPMI Version
+      errorMessage: Did not get the expected result from the IPMI tool command
+    tags: [ hardware, linux ]
+
+monitors:
+  enclosure:
+    simple:
+      sources:
+        chassisStatus:
+          # Chassis;powerOn;powerFault;powerOverload;interlock;powerControlFault;coolingFault;driveFault;intrusion;frontPanelLockout;powerRestorePolicy;identifyState;lastPowerEvents
+          type: commandLine
+          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open chassis status
+          computes:
+          - type: awk
+            script: ${file::../LinuxIpmiTool/chassis_status.awk}
+            output: table
+        allFrus:
+          type: commandLine
+          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open fru
+          computes:
+          - type: awk
+            script: ${file::../LinuxIpmiTool/frus_formatter.awk}
+            output: table
+        sdr:
+          type: commandLine
+          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open -v sdr elist all
+          computes:
+          - type: awk
+            script: ${file::../LinuxIpmiTool/sdr_formatter.awk}
+            output: table
+        interpretedSensors:
+          type: tableUnion
+          tables:
+            - ${source::chassisStatus}
+            - ${source::allFrus}
+            - ${source::sdr}
+          computes:
+          - type: awk
+            script: ${file::../LinuxIpmiTool/translateIpmi.awk}
+            output: table
+          - type: awk
+            script: ${file::../interpret_sensors.awk}
+            output: table
+
+        dcmiWatts:
+          # DCMI is optional. No text is returned for unsupported or invalid readings.
+          type: commandLine
+          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;export LC_ALL=C;%{SUDO:ipmitool} ipmitool -I open dcmi power reading
+          timeout: 30
+          continueOnFailure: true
+          computes:
+          - type: awk
+            output: text
+            script: |
+              /^[[:space:]]*Instantaneous power reading[[:space:]]*:/ {
+                value = substr($0, index($0, ":") + 1)
+                sub(/^[[:space:]]+/, "", value)
+                if (value ~ /^[0-9]+([.][0-9]+)?[[:space:]]+[Ww]atts[[:space:]]*$/) {
+                  sub(/[[:space:]].*$/, "", value)
+                  printf "%s", value
+                  exit
+                }
+              }
+      mapping:
+        # Keep the parent header's inventory and health mapping. DCMI takes
+        # precedence when measured, including a real zero; otherwise use SDR.
+        conditionalCollection:
+          hw.enclosure.power: '= dcmiWatts != "" ? dcmiWatts : $7'
+        metrics:
+          hw.enclosure.power: '= dcmiWatts != "" ? dcmiWatts : $7'
+          hw.enclosure.energy: '= dcmiWatts != "" ? fakeCounter(dcmiWatts) : ($7 != "" ? fakeCounter($7) : "")'
+
+  # OS-visible memory is independent of the BMC's per-DIMM inventory/status.
+  os_memory:
+    simple:
+      sources:
+        memory:
+          type: commandLine
+          commandLine: cat /proc/meminfo
+          continueOnFailure: true
+          computes:
+          - type: awk
+            output: table
+            script: |
+              $1 == "MemTotal:" && $2 ~ /^[0-9]+$/ && $2 > 0 && $3 == "kB" {
+                print sprintf("%.0f", $2 * 1024)
+                exit
+              }
+      mapping:
+        forEachRowOf: ${source::memory}
+        attributes:
+          id: linux_memory
+          name: Linux-visible memory
+        metrics:
+          system.memory.limit: = $1
+
+  # OS capacities are not BMC drive-bay or disk health. Emit whole devices only,
+  # omit missing/zero sizes, and avoid fdisk, which may require root.
+  os_disk:
+    keys: [ id ]
+    simple:
+      type: multiInstance
+      sources:
+        disks:
+          type: commandLine
+          commandLine: LC_ALL=C lsblk -bdnro KNAME,TYPE,SIZE
+          continueOnFailure: true
+          computes:
+          - type: awk
+            output: table
+            script: |
+              $2 == "disk" && $1 ~ /^(sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|mmcblk[0-9]+)$/ &&
+                $3 ~ /^[0-9]+$/ && $3 > 0 && !seen[$1]++ { print $1, $3 }
+      mapping:
+        forEachRowOf: ${source::disks}
+        attributes:
+          id: = $1
+          name: = $1
+          system.device: = $1
+        metrics:
+          system.disk.limit: = $2
+
+# Only ipmitool accesses the privileged in-band IPMI device. Enable
+# useSudo on the SSH or local OS-command protocol when the account needs it.
+sudoCommands:
+- ipmitool
