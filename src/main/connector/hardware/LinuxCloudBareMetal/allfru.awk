@@ -10,8 +10,11 @@ function reset() {
 }
 
 {
-	IN=$0
-	DATA=$2
+	IN=$1
+	sub(/^[[:space:]]+/, "", IN)
+	DATA=substr($0, index($0, ":") + 1)
+	sub(/^[[:space:]]+/, "", DATA)
+	if (index($0, ":") == 0) next
 	if ( tolower(IN) ~ /manufacturer/ || tolower(IN) ~ /mfg/ )
 	{
 		if ( tolower(DATA) ~ /supermicro/ )
