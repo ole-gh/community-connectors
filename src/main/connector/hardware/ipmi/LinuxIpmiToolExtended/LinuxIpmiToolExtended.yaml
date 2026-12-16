@@ -34,21 +34,21 @@ monitors:
           commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open chassis status
           computes:
           - type: awk
-            script: ${file::../LinuxIpmiTool/chassis_status.awk}
+            script: ${file::./chassis_status.awk}
             output: table
         allFrus:
           type: commandLine
           commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open fru
           computes:
           - type: awk
-            script: ${file::../LinuxIpmiTool/frus_formatter.awk}
+            script: ${file::./frus_formatter.awk}
             output: table
         sdr:
           type: commandLine
           commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open -v sdr elist all
           computes:
           - type: awk
-            script: ${file::../LinuxIpmiTool/sdr_formatter.awk}
+            script: ${file::./sdr_formatter.awk}
             output: table
         interpretedSensors:
           type: tableUnion
@@ -58,10 +58,10 @@ monitors:
             - ${source::sdr}
           computes:
           - type: awk
-            script: ${file::../LinuxIpmiTool/translateIpmi.awk}
+            script: ${file::./translateIpmi.awk}
             output: table
           - type: awk
-            script: ${file::../interpret_sensors.awk}
+            script: ${file::./interpret_sensors.awk}
             output: table
 
         dcmiWatts:
