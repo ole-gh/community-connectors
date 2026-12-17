@@ -893,6 +893,6 @@ END {
 		systemSensorNameList = substr(systemSensorNameList, 1, length(systemSensorNameList) - 2)
 	}
 	# Print the enclosure stuff
-	print "Enclosure", systemVendor, systemModel, systemSerialNumber, systemStatus, systemStatusInformation, systemPowerConsumption, "Monitored by sensors: " systemSensorNameList
+	if (NR > 0) print "Enclosure", systemVendor, systemModel, systemSerialNumber, systemStatus, systemStatusInformation, systemPowerConsumption, "Monitored by sensors: " systemSensorNameList
 }
 

@@ -4,33 +4,59 @@ extends:
 - ../../../semconv/System
 - ./IpmiExtended-header
 connector:
-  displayName: Linux IPMI Extended (ipmitool + OS capacity)
+  displayName: Linux IPMI Extended (SSH or direct BMC)
   platforms: IPMI
-  reliesOn: In-band IPMI and Linux commands
-  information: Collects in-band IPMI hardware health and FRU capacities with independent Linux fallbacks through SSH or local commands.
-  version: 0.1
+  reliesOn: IPMI over LAN or Linux ipmitool
+  information: Use host.type oob with IPMI for direct BMC access or linux with SSH for in-band IPMI and missing capacity data.
+  version: 0.2
   detection:
     connectionTypes:
     - remote
     - local
     appliesTo:
     - Linux
+    - OOB
     # Opt in to avoid duplicate IPMI monitors during evaluation.
     disableAutoDetection: true
     criteria:
-    - type: commandline
-      commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open bmc info
-      expectedResult: IPMI Version
-      errorMessage: Did not get the expected result from the IPMI tool command
+    - type: deviceType
+      keep: [ Linux, OOB ]
     tags: [ hardware, linux ]
 
 monitors:
   enclosure:
     simple:
       sources:
+        linuxAccess:
+          type: awk
+          output: table
+          variables:
+            hostType: ${resource.attribute::host.type}
+            sshPort: ${protocol::ssh.port}
+          script: |
+            BEGIN {
+              if (tolower(hostType) == "linux") print (sshPort ~ /^[0-9]+$/ ? "ssh" : "local")
+            }
+        directAccess:
+          type: awk
+          output: table
+          variables:
+            hostType: ${resource.attribute::host.type}
+          script: |
+            BEGIN { if (tolower(hostType) == "oob") print "ipmi" }
+        bmcSensors:
+          type: ipmi
+          forceSerialization: true
+          executeForEachEntryOf:
+            source: ${source::directAccess}
+          computes:
+          - type: toTable
+            separator: ";"
         chassisStatus:
           # Chassis;powerOn;powerFault;powerOverload;interlock;powerControlFault;coolingFault;driveFault;intrusion;frontPanelLockout;powerRestorePolicy;identifyState;lastPowerEvents
           type: commandLine
+          executeForEachEntryOf:
+            source: ${source::linuxAccess}
           commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open chassis status
           computes:
           - type: awk
@@ -38,11 +64,13 @@ monitors:
             output: table
         allFrus:
           type: commandLine
+          executeForEachEntryOf:
+            source: ${source::linuxAccess}
           # Decide on the target host before reading Linux capacities.
           commandLine: |
             export PATH=$PATH:/usr/local/bin:/usr/sfw/bin LC_ALL=C
             frus=$(%{SUDO:ipmitool} ipmitool -I open fru) || frus=""
-            printf '%s\n' "$frus" | awk '
+            printf '%s\n' "$frus" | awk -v access="$1" '
             function bytes(value,    unit) {
               if (value !~ /^[0-9]+([.][0-9]+)?[ ]*([kmgt]i?b|bytes|b)$/) return 0
               unit = value
@@ -89,17 +117,17 @@ monitors:
                 else { disks[parts[2]] = capacity[key]; haveDisk = 1 }
               }
               if (total > 0 && !incomplete["ram"]) printf "@RAM %.0f\n", total
-              else if ((getline line < "/proc/meminfo") > 0 && line ~ /^MemTotal: +[0-9]+ +kB$/) {
+              else if (access == "ssh" && (getline line < "/proc/meminfo") > 0 && line ~ /^MemTotal: +[0-9]+ +kB$/) {
                 split(line, fields)
                 if (fields[2] > 0) printf "@RAM %.0f\n", fields[2] * 1024
               }
               if (haveDisk && !incomplete["disk"]) {
                 for (id in disks) printf "@DISK fru-%s %.0f\n", id, disks[id]
-              } else {
+              } else if (access == "ssh") {
                 cmd = "lsblk -bdnro KNAME,TYPE,SIZE"
                 while ((cmd | getline) > 0)
-                  if ($2 == "disk" && $1 ~ /^(sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|mmcblk[0-9]+)$/ && $3 ~ /^[0-9]+$/ && $3 > 0 && !done[$1]++)
-                    print "@DISK", $1, $3
+                  if ($$2 == "disk" && $$1 ~ /^(sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|mmcblk[0-9]+)$/ && $$3 ~ /^[0-9]+$/ && $$3 > 0 && !done[$$1]++)
+                    print "@DISK", $$1, $$3
                 close(cmd)
               }
             }'
@@ -109,12 +137,14 @@ monitors:
             output: table
         sdr:
           type: commandLine
+          executeForEachEntryOf:
+            source: ${source::linuxAccess}
           commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open -v sdr elist all
           computes:
           - type: awk
             script: ${file::./sdr_formatter.awk}
             output: table
-        interpretedSensors:
+        linuxSensors:
           type: tableUnion
           tables:
             - ${source::chassisStatus}
@@ -124,6 +154,12 @@ monitors:
           - type: awk
             script: ${file::./translateIpmi.awk}
             output: table
+        interpretedSensors:
+          type: tableUnion
+          tables:
+            - ${source::bmcSensors}
+            - ${source::linuxSensors}
+          computes:
           - type: awk
             script: ${file::./interpret_sensors.awk}
             output: table
@@ -131,6 +167,8 @@ monitors:
         dcmiWatts:
           # DCMI is optional. No text is returned for unsupported or invalid readings.
           type: commandLine
+          executeForEachEntryOf:
+            source: ${source::linuxAccess}
           commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;export LC_ALL=C;%{SUDO:ipmitool} ipmitool -I open dcmi power reading
           timeout: 30
           continueOnFailure: true
@@ -205,7 +243,7 @@ sudoCommands:
 tools:
 
   eventLog:
-    description: Returns the latest entries of the IPMI System Event Log (SEL), the hardware events the BMC recorded, such as memory ECC errors, power supply and fan failures, and temperature thresholds crossed. Use it when a hardware monitor reports a problem, or the server restarted unexpectedly, and, with a count above the number of entries, to keep a copy before LinuxIpmiToolExtended_clearEventLog.
+    description: Linux only. Returns the latest entries of the IPMI System Event Log (SEL), the hardware events the BMC recorded, such as memory ECC errors, power supply and fan failures, and temperature thresholds crossed. Use it when a hardware monitor reports a problem, or the server restarted unexpectedly, and, with a count above the number of entries, to keep a copy before LinuxIpmiToolExtended_clearEventLog.
     parameters:
       count:
         type: integer
@@ -213,8 +251,20 @@ tools:
         default: 100
         pattern: '[1-9][0-9]{0,4}'
     sources:
+      linuxAccess:
+        type: awk
+        output: table
+        variables:
+          hostType: ${resource.attribute::host.type}
+          sshPort: ${protocol::ssh.port}
+        script: |
+          BEGIN {
+            if (tolower(hostType) == "linux") print (sshPort ~ /^[0-9]+$/ ? "ssh" : "local")
+          }
       sel:
         type: commandLine
+        executeForEachEntryOf:
+          source: ${source::linuxAccess}
         # The SEL cannot be read backwards: to reach the last entries, ipmitool still reads every entry from the BMC,
         # which takes minutes for a full SEL over the system interface. "last" only spares the output.
         commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open sel elist last ${param::count} 2>&1
@@ -223,7 +273,7 @@ tools:
       source: ${source::sel}
 
   identifyLed:
-    description: Lights the identify LED of the server for a number of seconds, so that a technician finds it in the data center. 0 turns it off.
+    description: Linux only. Lights the identify LED of the server for a number of seconds, so that a technician finds it in the data center. 0 turns it off.
     destructive: true
     parameters:
       seconds:
@@ -232,18 +282,42 @@ tools:
         default: 255
         pattern: '[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]'
     sources:
+      linuxAccess:
+        type: awk
+        output: table
+        variables:
+          hostType: ${resource.attribute::host.type}
+          sshPort: ${protocol::ssh.port}
+        script: |
+          BEGIN {
+            if (tolower(hostType) == "linux") print (sshPort ~ /^[0-9]+$/ ? "ssh" : "local")
+          }
       identify:
         type: commandLine
+        executeForEachEntryOf:
+          source: ${source::linuxAccess}
         commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open chassis identify ${param::seconds} 2>&1
     result:
       source: ${source::identify}
 
   clearEventLog:
-    description: Clears the IPMI System Event Log. Its entries are lost, so read them first with LinuxIpmiToolExtended_eventLog. Use it only when the user asks, typically when the log is full and the BMC no longer records new events.
+    description: Linux only. Clears the IPMI System Event Log. Its entries are lost, so read them first with LinuxIpmiToolExtended_eventLog. Use it only when the user asks, typically when the log is full and the BMC no longer records new events.
     destructive: true
     sources:
+      linuxAccess:
+        type: awk
+        output: table
+        variables:
+          hostType: ${resource.attribute::host.type}
+          sshPort: ${protocol::ssh.port}
+        script: |
+          BEGIN {
+            if (tolower(hostType) == "linux") print (sshPort ~ /^[0-9]+$/ ? "ssh" : "local")
+          }
       clear:
         type: commandLine
+        executeForEachEntryOf:
+          source: ${source::linuxAccess}
         commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open sel clear 2>&1
     result:
       source: ${source::clear}

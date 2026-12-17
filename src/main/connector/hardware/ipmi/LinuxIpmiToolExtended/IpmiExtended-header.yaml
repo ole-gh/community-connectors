@@ -277,6 +277,12 @@ monitors:
           - type: keepOnlyMatchingLines
             column: 1
             valueList: [ Memory module, Memory Device ]
+            # Native IPMI supplies SPD capacity in column 10 before duplication.
+          - type: awk
+            output: table
+            script: |
+              $10 ~ /^[0-9]+$/ && $10 > 0 { sub(/[|].*$/, "", $5); $5 = $5 "|" $10 }
+              { print $1, $2, $3, $4, $5, $6, $7, $8, $9 }
             # Duplicate the "Model" column because it is in the form of Model|Speed
             # Memory module;DeviceID;Entity ID;Vendor;Model|Speed;Model|Speed;SerialNumber;StatusArray;StatusInformation;AdditionalInformation1;
           - type: duplicateColumn
