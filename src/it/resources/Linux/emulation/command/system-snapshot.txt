@@ -75,6 +75,13 @@ procs_running 2
 procs_blocked 0
 softirq 79062871558 714 3916362481 2973150 2084014646 277973195 0 1283305785 242800237 0 2535964614
 ##MEM##
+RANGE                                        SIZE  STATE REMOVABLE  BLOCK
+0x0000000000000000-0x000000007fffffff  2147483648 online        no   0-15
+0x0000000100000000-0x000000047fffffff 15032385536 online        no 32-143
+
+Memory block size:            134217728
+Total online memory:        17179869184
+Total offline memory:                 0
 MemTotal:       16228744 kB
 MemFree:          288148 kB
 MemAvailable:    6115128 kB
