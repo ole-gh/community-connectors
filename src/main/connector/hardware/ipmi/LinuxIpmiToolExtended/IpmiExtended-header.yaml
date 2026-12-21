@@ -126,7 +126,7 @@ monitors:
       keys:
       - id
       sources:
-        temperatures:
+        ipmiTemperatures:
           # temperature = copy of Enclosure.Simple.interpretedSensors
           # SensorType;SensorID;SensorName;Location;Value;WarningThreshold;AlarmThreshold
           type: copy
@@ -137,6 +137,81 @@ monitors:
           - type: keepOnlyMatchingLines
             column: 1
             valueList: [ temperature ]
+          - type: awk
+            output: table
+            script: |
+              $5 ~ /^[-+]?[0-9]+([.][0-9]+)?$/ { print $1, $2, $3, $4, $5, $6, $7 }
+        needSysfs:
+          type: awk
+          input: ${source::ipmiTemperatures}
+          output: table
+          variables:
+            hostType: ${resource.attribute::host.type}
+            sshPort: ${protocol::ssh.port}
+          script: |
+            NF { found = 1 }
+            END {
+              if (!found && tolower(hostType) == "linux" && sshPort ~ /^[0-9]+$/)
+                print "ssh"
+            }
+        sysfsTemperatures:
+          type: commandLine
+          executeForEachEntryOf:
+            source: ${source::needSysfs}
+          commandLine: |
+            # Prefer hwmon. Thermal zones often expose the same sensors.
+            read_value() {
+              [ -r "$$1" ] && IFS= read -r value < "$$1" && printf '%s' "$value"
+            }
+            valid_temp() {
+              case "$$1" in
+                ''|-|*[!0-9-]*) return 1 ;;
+              esac
+              [ "$$1" -ge -273150 ] 2>/dev/null && [ "$$1" -lt 1000000 ] 2>/dev/null
+            }
+            found=0
+            for input in /sys/class/hwmon/hwmon*/temp[0-9]*_input; do
+              [ -r "$input" ] || continue
+              base=${input%_input}
+              [ "$(read_value "${base}_fault")" != 1 ] || continue
+              [ "$(read_value "${base}_enable")" != 0 ] || continue
+              temp=$(read_value "$input")
+              valid_temp "$temp" || continue
+              dir=${input%/*}
+              chip=$(read_value "$dir/name")
+              label=$(read_value "${base}_label")
+              [ -n "$label" ] || label=${base##*/}
+              [ -n "$chip" ] || chip=${dir##*/}
+              printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$base" "$label" "$chip" "$temp" "$(read_value "${base}_max")" "$(read_value "${base}_crit")"
+              found=1
+            done
+            if [ "$found" = 0 ]; then
+              for zone in /sys/class/thermal/thermal_zone*; do
+                temp=$(read_value "$zone/temp")
+                valid_temp "$temp" || continue
+                label=$(read_value "$zone/type")
+                [ -n "$label" ] || label=${zone##*/}
+                printf '%s\t%s\t%s\t%s\n' "$zone" "$label" "${zone##*/}" "$temp"
+              done
+            fi
+            exit 0
+          computes:
+          - type: awk
+            output: table
+            script: |
+              BEGIN { FS = "\t" }
+              function celsius(raw) {
+                if (raw ~ /^-?[0-9]+$/ && raw >= -273150 && raw < 1000000) return raw / 1000
+                return ""
+              }
+              $1 ~ /^\/sys\/class\// && $4 ~ /^-?[0-9]+$/ {
+                print "Temperature", $1, $2, $3, celsius($4), celsius($5), celsius($6)
+              }
+        temperatures:
+          type: tableUnion
+          tables:
+            - ${source::ipmiTemperatures}
+            - ${source::sysfsTemperatures}
       mapping:
         # The instance table
         forEachRowOf: ${source::temperatures}
