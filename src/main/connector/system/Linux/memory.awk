@@ -13,11 +13,7 @@ BEGIN {
 /^##MEM##$/ { insec = 1; next }
 /^##[A-Z_]+##$/ { if (insec) exit; next }
 
-insec && /^Total online memory:/ {
-    memTotal = $NF
-}
-
-insec && /^MemTotal:/ && memTotal == 0 {
+insec && $1 == "MemTotal:" && $2 ~ /^[0-9]+$/ && $3 == "kB" {
     memTotal = $2 * 1024
 }
 
@@ -40,13 +36,6 @@ END {
         memUsedUtilization = memUsed / memTotal
         memBuffersUtilization = memBuffers / memTotal
         memCachedUtilization = memCached / memTotal
-    } else {
-        memUsed = 0
-        memFreeUtilization = 0
-        memUsedUtilization = 0
-        memBuffersUtilization = 0
-        memCachedUtilization = 0
+        print sprintf("%.0f", memTotal), memFree, memUsed, memBuffers, memCached, memFreeUtilization, memUsedUtilization, memBuffersUtilization, memCachedUtilization
     }
-
-    print memTotal, memFree, memUsed, memBuffers, memCached, memFreeUtilization, memUsedUtilization, memBuffersUtilization, memCachedUtilization
 }

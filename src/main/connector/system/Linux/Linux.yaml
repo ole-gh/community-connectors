@@ -62,9 +62,6 @@ beforeAll:
       echo '##CPU##'; cat /proc/stat
 
       echo '##MEM##'
-      if lsmemOutput=$(/usr/bin/lsmem -b 2>/dev/null); then
-        printf '%s\n' "$lsmemOutput"
-      fi
       cat /proc/meminfo
 
       echo '##SWAPS##'; cat /proc/swaps
