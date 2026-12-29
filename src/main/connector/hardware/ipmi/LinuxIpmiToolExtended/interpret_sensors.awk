@@ -181,14 +181,14 @@ function chassisLed(name, color, onStatus, state) {
 	if (deviceType == "Temperature" && entityID == "SEL Fullness") {
 		next
 	}
-	# Simply re-print numeric sensors (SensorType;SensorID;SensorName;Location;Value;Threshold1;Threshold2)
+	# Simply re-print numeric sensors (SensorType;SensorID;SensorName;Location;Value;Threshold1;Threshold2;Threshold3;Threshold4)
 	# and FRUs (FRU;Vendor;Model;SerialNumber)
 	if (deviceType == "FRU") {
 		print $1, $2, $3, $4
 		next
 	}
 	if (deviceType == "Voltage" || deviceType == "Temperature" || deviceType == "Fan" || deviceType == "Current" || deviceType == "PowerConsumption" || deviceType == "EnergyUsage") {
-		print $1, $2, $3, $4, $5, $6, $7
+		print $1, $2, $3, $4, $5, $6, $7, $8, $9
 		next
 	}
 	##############################################################
@@ -357,7 +357,7 @@ function chassisLed(name, color, onStatus, state) {
 						status = status "ok|"
 					}
 				}
-				if (sensorName ~ /^PS[0-9]+\057FAN_ERR/) {
+				if (sensorName ~ /^PS[0-9]+\057T_WARN/) {
 					if (sensorReading == 1) {
 						status = status "degraded|"
 						statusInformation = statusInformation sensorName " Temperature Warning - "
@@ -664,7 +664,11 @@ function chassisLed(name, color, onStatus, state) {
 				status = status "failed|"
 				statusInformation = statusInformation sensorName ": Uncorrectable Errors - "
 			} else if (lcaseSensorReading == "parity") {
-				status = status "ok|"
+				status = status "failed|"
+				statusInformation = statusInformation sensorName ": Parity Error - "
+			} else if (lcaseSensorReading == "critical overtemperature") {
+				status = status "failed|"
+				statusInformation = statusInformation sensorName ": Critical Overtemperature - "
 			} else if (lcaseSensorReading == "memory scrub failed") {
 				status = status "failed|"
 				statusInformation = statusInformation sensorName ": Memory Scrub Failed - "

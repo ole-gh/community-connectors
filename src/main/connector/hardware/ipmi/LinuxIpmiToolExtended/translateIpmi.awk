@@ -57,6 +57,8 @@ function hex_to_decimal(hex_text,    clean_hex,position,char,digit,decimal_value
 }
 
 # --- filtering (discrete devices) ---
+# The entity types that Ipmi-header monitors, plus System Board and BIOS, whose states
+# interpret_sensors.awk adds to the enclosure status
 function is_kept_discrete_type(entity_type){
   return (entity_type=="External Environment" || \
           entity_type=="Processor" || \
@@ -64,7 +66,15 @@ function is_kept_discrete_type(entity_type){
           entity_type=="System Management Software" || \
           entity_type=="Power Supply" || \
           entity_type=="Disk Drive Bay" || \
-          entity_type=="Add-in Card")
+          entity_type=="Disk or Disk Bay" || \
+          entity_type=="Add-in Card" || \
+          entity_type=="Memory Module" || \
+          entity_type=="Memory Device" || \
+          entity_type=="Battery" || \
+          entity_type=="Processing Blade" || \
+          entity_type=="Fan Device" || \
+          entity_type=="System Board" || \
+          entity_type=="BIOS")
 }
 
 # Extract value after "Label : " until the end of its line (the next SUBSEP), no split/capture groups
@@ -77,6 +87,12 @@ function get_field_value(record_text, label_text,    re, segment, line_end){
   line_end = index(segment, SUBSEP)
   if (line_end) segment = substr(segment, 1, line_end - 1)
   return trim(segment)
+}
+
+# A voltage threshold in mV, empty when it is not defined (0 is not a threshold)
+function get_millivolts(record_text, label_text,    volts){
+  volts=get_field_value(record_text,label_text)
+  return (is_number(volts) && volts+0!=0) ? volts*1000 : ""
 }
 
 function strip_record_prefix(line){ sub("^[A-Z]+" SUBSEP, "", line); return line }
@@ -142,9 +158,10 @@ function parse_entity_info(record_text,    entity_text,address_only,open_paren,c
   if(entity_instance==entity_address) entity_instance="0"
 }
 
-# Extract [STATE] blocks before "Assertions Enabled", dedupe per call using stamp
+# Extract the [STATE] blocks of the present states, before the event history ("Assertion Events", "Deassertion Events")
+# and "Assertions Enabled", dedupe per call using stamp
 function collect_states_before_assertions(record_text,    cutoff_pos,left_text,open_pos,close_pos,state_text,states_out){
-  cutoff_pos=index(record_text,"Assertions Enabled")
+  cutoff_pos=match(record_text,/(Assertion|Deassertion) Events|Assertions Enabled/)
   left_text = (cutoff_pos ? substr(record_text,1,cutoff_pos-1) : record_text)
 
   states_out=""
@@ -177,7 +194,7 @@ function build_oem_specific_status(record_text, sensor_name,    asserted_text,he
 }
 
 # Print and cleanup a discrete device once FRU mapping is known
-function emit_device_for_entity(entity_key,    device_key,fru_id,vendor,model,serial,device_status){
+function emit_device_for_entity(entity_key,    device_key,fru_id,vendor,model,serial,device_status,device_name,device_id){
   device_key = device_type_by_entity[entity_key] SUBSEP device_instance_by_entity[entity_key]
   if(!(device_key in device_status_by_key)) return
 
@@ -203,8 +220,16 @@ function emit_device_for_entity(entity_key,    device_key,fru_id,vendor,model,se
   gsub(/=Asserted/,"=1",device_status)
   gsub(/=Deasserted/,"=0",device_status)
 
-  print device_type_by_entity[entity_key], device_instance_by_entity[entity_key], \
-        device_type_by_entity[entity_key] " " device_instance_by_entity[entity_key], \
+  device_name = device_type_by_entity[entity_key] " " device_instance_by_entity[entity_key]
+  device_id = device_instance_by_entity[entity_key]
+  # The instance alone is not unique: a disk bay and a drive bay, a memory module and a memory device, or a fan device
+  # and a fan sensor can have the same number
+  if(device_name ~ /^(Disk or Disk Bay|Memory Module|Memory Device|Fan Device) /){
+    device_id = device_name
+    sub(/^Disk or Disk /,"",device_id)
+  }
+
+  print device_type_by_entity[entity_key], device_id, device_name, \
         vendor, model, serial, device_status
 
   delete device_status_by_key[device_key]
@@ -382,19 +407,12 @@ function flush_fru_lines(    i,id){
     print "Fan", sensor_hex_id, sensor_name, device_location, numeric_value, threshold_low, threshold_high
   }
   else if(unit_text=="Volts"){
-    threshold_low=get_field_value(record_text,"Lower non-critical")
-    if(!is_number(threshold_low) || threshold_low==0) threshold_low=get_field_value(record_text,"Lower critical")
-    if(!is_number(threshold_low) || threshold_low==0) threshold_low=get_field_value(record_text,"Lower non-recoverable")
+    lower_critical=get_millivolts(record_text,"Lower critical")
+    if(lower_critical=="") lower_critical=get_millivolts(record_text,"Lower non-recoverable")
+    upper_critical=get_millivolts(record_text,"Upper critical")
+    if(upper_critical=="") upper_critical=get_millivolts(record_text,"Upper non-recoverable")
 
-    threshold_high=get_field_value(record_text,"Upper non-critical")
-    if(!is_number(threshold_high) || threshold_high==0) threshold_high=get_field_value(record_text,"Upper critical")
-    if(!is_number(threshold_high) || threshold_high==0) threshold_high=get_field_value(record_text,"Upper non-recoverable")
-
-    if(!is_number(threshold_low) || threshold_low==0) threshold_low=""; else threshold_low=threshold_low*1000
-    if(!is_number(threshold_high) || threshold_high==0) threshold_high=""; else threshold_high=threshold_high*1000
-    numeric_value=numeric_value*1000
-
-    print "Voltage", sensor_hex_id, sensor_name, device_location, numeric_value, threshold_low, threshold_high
+    print "Voltage", sensor_hex_id, sensor_name, device_location, numeric_value*1000, get_millivolts(record_text,"Lower non-critical"), lower_critical, get_millivolts(record_text,"Upper non-critical"), upper_critical
   }
   else if(unit_text=="Amps"){
     print "Current", sensor_hex_id, sensor_name, device_location, numeric_value

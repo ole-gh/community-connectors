@@ -7,8 +7,8 @@ connector:
   displayName: Linux IPMI Extended (SSH or direct BMC)
   platforms: IPMI
   reliesOn: IPMI over LAN or Linux ipmitool
-  information: Use host.type oob with IPMI for direct BMC access or linux with SSH for in-band IPMI, MemTotal and disk capacity fallback.
-  version: 0.2
+  information: Use host.type oob with IPMI for direct BMC access or linux with SSH for in-band IPMI, MemTotal and fallbacks for disks and sensors.
+  version: 0.3
   detection:
     connectionTypes:
     - remote
@@ -50,6 +50,13 @@ monitors:
           executeForEachEntryOf:
             source: ${source::directAccess}
           computes:
+          # Native IPMI has two critical limits, while ipmitool provides four.
+          - type: awk
+            output: text
+            script: |
+              BEGIN { FS = OFS = ";" }
+              $1 == "Voltage" && NF <= 7 { print $1, $2, $3, $4, $5, "", $6, "", $7; next }
+              { print $0 }
           - type: toTable
             separator: ";"
         chassisStatus:
@@ -57,7 +64,7 @@ monitors:
           type: commandLine
           executeForEachEntryOf:
             source: ${source::linuxAccess}
-          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open chassis status
+          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;${sudo::ipmitool} -I open chassis status
           computes:
           - type: awk
             script: ${file::./chassis_status.awk}
@@ -69,7 +76,7 @@ monitors:
           # Decide on the target host before reading Linux capacities.
           commandLine: |
             export PATH=$PATH:/usr/local/bin:/usr/sfw/bin LC_ALL=C
-            frus=$(%{SUDO:ipmitool} ipmitool -I open fru) || frus=""
+            frus=$(${sudo::ipmitool} -I open fru) || frus=""
             printf '%s\n' "$frus" | awk -v access="$1" '
             function bytes(value,    unit) {
               if (value !~ /^[0-9]+([.][0-9]+)?[ ]*([kmgt]i?b|bytes|b)$/) return 0
@@ -110,7 +117,7 @@ monitors:
                 if (disks[id] > 0) haveDisk = 1
                 else incomplete = 1
               }
-              # System memory is the same OS-visible total as the Linux connector.
+              # Use the OS-visible memory total, independently of physical DIMM inventory.
               if (access == "ssh") {
                 while ((getline line < "/proc/meminfo") > 0) {
                   split(line, fields)
@@ -139,7 +146,7 @@ monitors:
           type: commandLine
           executeForEachEntryOf:
             source: ${source::linuxAccess}
-          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open -v sdr elist all
+          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;${sudo::ipmitool} -I open -v sdr elist all
           computes:
           - type: awk
             script: ${file::./sdr_formatter.awk}
@@ -154,7 +161,7 @@ monitors:
           - type: awk
             script: ${file::./translateIpmi.awk}
             output: table
-        interpretedSensors:
+        ipmiSensors:
           type: tableUnion
           tables:
             - ${source::bmcSensors}
@@ -164,12 +171,53 @@ monitors:
             script: ${file::./interpret_sensors.awk}
             output: table
 
+        missingSensors:
+          type: awk
+          input: ${source::ipmiSensors}
+          output: table
+          variables:
+            hostType: ${resource.attribute::host.type}
+            sshPort: ${protocol::ssh.port}
+          script: |
+            $5 ~ /^[-+]?[0-9]+([.][0-9]+)?$/ { present[$1] = 1 }
+            END {
+              if (tolower(hostType) == "linux" && sshPort ~ /^[0-9]+$/) {
+                if (!present["Temperature"]) missing = missing "T"
+                if (!present["Fan"]) missing = missing "F"
+                if (!present["Voltage"]) missing = missing "V"
+                if (missing != "") print missing
+              }
+            }
+        sysfsSensors:
+          type: commandLine
+          executeForEachEntryOf:
+            source: ${source::missingSensors}
+          commandLine: /bin/sh ${file::./sysfs_sensors.sh} "$1"
+          computes:
+          - type: awk
+            output: table
+            script: |
+              BEGIN { FS = "\t" }
+              function number(raw, divisor) {
+                if (raw ~ /^-?[0-9]+$/) return raw / divisor
+                return ""
+              }
+              $5 ~ /^-?[0-9]+$/ {
+                divisor = ($1 == "Temperature" ? 1000 : 1)
+                print $1, $2, $3, $4, $5 / divisor, number($6, divisor), number($7, divisor), number($8, divisor), number($9, divisor)
+              }
+        interpretedSensors:
+          type: tableUnion
+          tables:
+            - ${source::ipmiSensors}
+            - ${source::sysfsSensors}
+
         dcmiWatts:
           # DCMI is optional. No text is returned for unsupported or invalid readings.
           type: commandLine
           executeForEachEntryOf:
             source: ${source::linuxAccess}
-          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;export LC_ALL=C;%{SUDO:ipmitool} ipmitool -I open dcmi power reading
+          commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;export LC_ALL=C;${sudo::ipmitool} -I open dcmi power reading
           timeout: 30
           continueOnFailure: true
           computes:
@@ -235,11 +283,6 @@ monitors:
         metrics:
           system.disk.limit: = $2
 
-# Only ipmitool accesses the privileged in-band IPMI device. Enable
-# useSudo on the SSH or local OS-command protocol when the account needs it.
-sudoCommands:
-- ipmitool
-
 tools:
 
   eventLog:
@@ -267,7 +310,7 @@ tools:
           source: ${source::linuxAccess}
         # The SEL cannot be read backwards: to reach the last entries, ipmitool still reads every entry from the BMC,
         # which takes minutes for a full SEL over the system interface. "last" only spares the output.
-        commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open sel elist last ${param::count} 2>&1
+        commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;${sudo::ipmitool} -I open sel elist last ${param::count} 2>&1
         timeout: 300
     result:
       source: ${source::sel}
@@ -296,7 +339,7 @@ tools:
         type: commandLine
         executeForEachEntryOf:
           source: ${source::linuxAccess}
-        commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open chassis identify ${param::seconds} 2>&1
+        commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;${sudo::ipmitool} -I open chassis identify ${param::seconds} 2>&1
     result:
       source: ${source::identify}
 
@@ -318,7 +361,7 @@ tools:
         type: commandLine
         executeForEachEntryOf:
           source: ${source::linuxAccess}
-        commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;%{SUDO:ipmitool} ipmitool -I open sel clear 2>&1
+        commandLine: PATH=$PATH:/usr/local/bin:/usr/sfw/bin;export PATH;${sudo::ipmitool} -I open sel clear 2>&1
     result:
       source: ${source::clear}
 
